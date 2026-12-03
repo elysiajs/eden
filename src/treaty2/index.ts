@@ -6,7 +6,11 @@ import type { Treaty } from './types'
 
 import { EdenFetchError } from '../errors'
 import { EdenWS } from './ws'
-import { parseStringifiedDate, parseStringifiedValue } from '../utils/parse'
+import {
+	parseStringifiedDate,
+	parseStringifiedValue,
+	type ParseDate
+} from '../utils/parse'
 import type { ThrowHttpError } from '../types'
 
 const method = [
@@ -123,7 +127,7 @@ const processHeaders = async (
 
 function parseSSEBlock(
 	block: string,
-	options?: { parseDate?: boolean }
+	options?: { parseDate?: ParseDate }
 ): Record<string, unknown> | null {
 	const lines = block.split('\n')
 	const result: Record<string, unknown> = {}
@@ -152,7 +156,7 @@ function* extractEvents(
 	bufferRef: {
 		value: string
 	},
-	options?: { parseDate?: boolean }
+	options?: { parseDate?: ParseDate }
 ): Generator<Record<string, unknown>> {
 	let eventEnd: number
 	while ((eventEnd = bufferRef.value.indexOf('\n\n')) !== -1) {
@@ -168,7 +172,7 @@ function* extractEvents(
 
 export async function* streamResponse(
 	response: Response,
-	options?: { parseDate?: boolean }
+	options?: { parseDate?: ParseDate }
 ) {
 	const body = response.body
 

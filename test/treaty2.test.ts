@@ -1451,4 +1451,37 @@ describe('Treaty2 - parseDate configuration', () => {
 
 		expect(data).toBe('2024-01-15T10:30:00.000Z')
 	})
+
+	const dateTimeOnly = (value: string) =>
+		/^\d{4}-\d{2}-\d{2}T/.test(value) ? new Date(value) : null
+
+	it('should use a parseDate function in JSON response', async () => {
+		const client = treaty(dateApp, { parseDate: dateTimeOnly })
+		const { data } = await client.json.get()
+
+		expect(data?.date).toBe('01/05/2026')
+		expect(data?.timestamp).toBeInstanceOf(Date)
+		expect(data?.name).toBe('test')
+	})
+
+	it('should use a parseDate function in SSE response', async () => {
+		const client = treaty(dateApp, { parseDate: dateTimeOnly })
+		const response = await client.sse.get()
+
+		const events: any[] = []
+		for await (const event of response.data!) {
+			events.push(event)
+		}
+
+		expect(events[0].data.date).toBe('01/05/2026')
+		expect(events[0].data.timestamp).toBeInstanceOf(Date)
+		expect(events[0].data.name).toBe('test')
+	})
+
+	it('should use a parseDate function in text response', async () => {
+		const client = treaty(dateApp, { parseDate: dateTimeOnly })
+		const { data } = await client['text-date'].get()
+
+		expect(data).toBeInstanceOf(Date)
+	})
 })

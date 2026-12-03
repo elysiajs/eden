@@ -9,6 +9,7 @@ import type {
 	Prettify,
 	ThrowHttpError
 } from '../types'
+import type { ParseDate } from '../utils/parse'
 
 // type Files = File | FileList
 
@@ -254,8 +255,19 @@ export namespace Treaty {
 		 * @default true
 		 *
 		 * parse stringifed Date to new Date
+		 *
+		 * Pass a function to choose which strings become a Date.
+		 * Return null to keep the string.
+		 *
+		 * @example
+		 * ```ts
+		 * // parse date-times, keep days such as '2026-12-06' as text
+		 * treaty<App>('localhost:3000', {
+		 * 	parseDate: (v) => /^\d{4}-\d{2}-\d{2}T/.test(v) ? new Date(v) : null
+		 * })
+		 * ```
 		 */
-		parseDate?: boolean
+		parseDate?: ParseDate
 		/**
 		 *
 		 */

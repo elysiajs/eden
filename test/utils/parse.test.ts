@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'bun:test'
 import {
+    parseMessageEvent,
     parseStringifiedDate,
     parseStringifiedValue,
     parseStringifiedObject
 } from '../../src/utils/parse'
+
+const dateTimeOnly = (value: string) =>
+    /^\d{4}-\d{2}-\d{2}T/.test(value) ? new Date(value) : null
 
 describe('parseStringifiedDate', () => {
     const isoDate = '2024-01-15T10:30:00.000Z'
@@ -56,6 +60,49 @@ describe('parseStringifiedDate', () => {
         expect(parseStringifiedDate('hello')).toBeNull()
         expect(parseStringifiedDate('123456789')).toBeNull()
     })
+
+    it('should parse day strings unless parseDate is false', () => {
+        for (const day of ['2026-12-06', '06/12/2026']) {
+            expect(parseStringifiedDate(day)).toEqual(new Date(day))
+            expect(parseStringifiedDate(day, { parseDate: true })).toEqual(
+                new Date(day)
+            )
+            expect(parseStringifiedDate(day, { parseDate: false })).toBeNull()
+        }
+    })
+
+    it('should let a parseDate function choose which strings to parse', () => {
+        const options = { parseDate: dateTimeOnly }
+
+        expect(parseStringifiedDate('2026-12-06', options)).toBeNull()
+        expect(parseStringifiedDate('06/12/2026', options)).toBeNull()
+        expect(
+            parseStringifiedDate('2026-12-06T13:00:00.000Z', options)
+        ).toEqual(new Date('2026-12-06T13:00:00.000Z'))
+    })
+
+    it('should remove quotes before calling a parseDate function', () => {
+        expect(
+            parseStringifiedDate('"2026-12-06T13:00:00.000Z"', {
+                parseDate: dateTimeOnly
+            })
+        ).toEqual(new Date('2026-12-06T13:00:00.000Z'))
+    })
+
+    it('should return null when a parseDate function returns undefined or an invalid date', () => {
+        expect(
+            parseStringifiedDate('2026-12-06', { parseDate: () => undefined })
+        ).toBeNull()
+        expect(
+            parseStringifiedDate('2026-12-06Tnope', { parseDate: dateTimeOnly })
+        ).toBeNull()
+    })
+
+    it('should not call a parseDate function with non-string values', () => {
+        expect(
+            parseStringifiedDate(123, { parseDate: () => new Date() })
+        ).toBeNull()
+    })
 })
 
 describe('parseStringifiedValue', () => {
@@ -92,6 +139,16 @@ describe('parseStringifiedValue', () => {
 
     it('should return empty string as is', () => {
         expect(parseStringifiedValue('')).toBe('')
+    })
+
+    it('should use a parseDate function', () => {
+        const options = { parseDate: dateTimeOnly }
+
+        expect(parseStringifiedValue('2026-12-06', options)).toBe('2026-12-06')
+        expect(parseStringifiedValue(isoDate, options)).toEqual(
+            new Date(isoDate)
+        )
+        expect(parseStringifiedValue('42', options)).toBe(42)
     })
 
     it('should parse numbers by default', () => {
@@ -153,5 +210,33 @@ describe('parseStringifiedObject', () => {
         expect(withParsing.dates[1]).toBeInstanceOf(Date)
         expect(withoutParsing.dates[0]).toBe('2024-01-15T10:30:00.000Z')
         expect(withoutParsing.dates[1]).toBe('2024-02-20T15:00:00.000Z')
+    })
+    it('should use a parseDate function at every depth', () => {
+        const json =
+            '{"days":[{"day":"2026-12-06","startsAt":"2026-12-06T13:00:00.000Z"}]}'
+
+        expect(
+            parseStringifiedObject(json, { parseDate: dateTimeOnly })
+        ).toEqual({
+            days: [
+                {
+                    day: '2026-12-06',
+                    startsAt: new Date('2026-12-06T13:00:00.000Z')
+                }
+            ]
+        })
+    })
+})
+
+describe('parseMessageEvent', () => {
+    it('should use a parseDate function', () => {
+        const event = new MessageEvent('message', {
+            data: '{"day":"2026-12-06","startsAt":"2026-12-06T13:00:00.000Z"}'
+        })
+
+        expect(parseMessageEvent(event, { parseDate: dateTimeOnly })).toEqual({
+            day: '2026-12-06',
+            startsAt: new Date('2026-12-06T13:00:00.000Z')
+        })
     })
 })
