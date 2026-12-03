@@ -5,18 +5,31 @@ const isFormalDate =
 const isShortenDate =
     /^(?:(?:(?:(?:0?[1-9]|[12][0-9]|3[01])[/\s-](?:0?[1-9]|1[0-2])[/\s-](?:19|20)\d{2})|(?:(?:19|20)\d{2}[/\s-](?:0?[1-9]|1[0-2])[/\s-](?:0?[1-9]|[12][0-9]|3[01]))))(?:\s(?:1[012]|0?[1-9]):[0-5][0-9](?::[0-5][0-9])?(?:\s[AP]M)?)?$/
 
+/**
+ * - `true` or `undefined`: turn any string that looks like a date into a Date
+ * - `false`: keep every string
+ * - function: called with each string, return a Date to use it or null to keep the string
+ */
+export type ParseDate = boolean | ((value: string) => Date | null | undefined)
+
 export const isNumericString = (message: string) =>
     message.trim().length !== 0 && !Number.isNaN(Number(message))
 
 export const parseStringifiedDate = (
     value: any,
-    options?: { parseDate?: boolean }
+    options?: { parseDate?: ParseDate }
 ) => {
     if (typeof value !== 'string') return null
     if (options?.parseDate === false) return null
 
     // Remove quote from stringified date
     const temp = value.replace(/"/g, '')
+
+    if (typeof options?.parseDate === 'function') {
+        const date = options.parseDate(temp)
+
+        return date && !Number.isNaN(date.getTime()) ? date : null
+    }
 
     if (
         isISO8601.test(temp) ||
@@ -40,7 +53,7 @@ export const isStringifiedObject = (value: string) => {
 
 export const parseStringifiedObject = (
     data: string,
-    options?: { parseDate?: boolean }
+    options?: { parseDate?: ParseDate }
 ) =>
     JSON.parse(data, (_, value) => {
         const date = parseStringifiedDate(value, options)
@@ -54,7 +67,7 @@ export const parseStringifiedObject = (
 
 export const parseStringifiedValue = (
     value: string,
-    options?: { parseDate?: boolean }
+    options?: { parseDate?: ParseDate }
 ) => {
     if (!value) return value
     if (isNumericString(value)) return +value
@@ -77,7 +90,7 @@ export const parseStringifiedValue = (
 
 export const parseMessageEvent = (
     event: MessageEvent,
-    options?: { parseDate?: boolean }
+    options?: { parseDate?: ParseDate }
 ) => {
     const messageString = event.data.toString()
 
