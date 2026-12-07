@@ -291,7 +291,6 @@ type Data<T> = T extends (...args: any[]) => Promise<infer R>
     api.j({ id: 1 })['café'].post({ a: 'a' })
     // @ts-expect-error
     api.j['caf%C3%A9'].post({ b: 1 })
-    // @ts-expect-error
     api.k.x.get()
     // @ts-expect-error
     api.l.x.get()
