@@ -1,6 +1,7 @@
 # 2.0.0
 Feature:
 - type aware plugin
+- plugin verb context carries `node`, the client proxy of the route it was called on
 
 Bug fix:
 - optional param type

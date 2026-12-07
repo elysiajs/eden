@@ -1,6 +1,6 @@
 {
 	"name": "@elysia/eden",
-	"version": "2.0.0-rc.1",
+	"version": "2.0.0-rc.2",
 	"description": "Fully type-safe Elysia client",
 	"author": {
 		"name": "saltyAom",
@@ -64,7 +64,7 @@
 		"@elysia/cors": "^2.0.0-rc.0",
 		"@types/bun": "^1.2.20",
 		"@types/node": "^24.3.0",
-		"elysia": "^2.0.0-rc.0",
+		"elysia": "^2.0.0-rc.1",
 		"esbuild": "^0.25.9",
 		"eslint": "^9.34.0",
 		"expect-type": "^1.2.2",

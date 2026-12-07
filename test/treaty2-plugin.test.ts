@@ -680,3 +680,74 @@ describe('Treaty2 - plugin call callback', () => {
 		expect(before.length).toBe(0)
 	})
 })
+
+describe('Treaty2 - plugin verb node', () => {
+	const probe = <T>(fn: (node: any) => T) =>
+		createPlugin({
+			name: 'probe',
+			verbs: { probe: (context: PluginVerbContext) => fn(context.node) }
+		})
+
+	it('reach the route node the verb was called on', () => {
+		const api = treaty(app).use(probe((node) => node['~path'] as string))
+
+		expect(api.todos.probe()).toBe('/todos')
+		expect(api.item({ id: 1 }).probe()).toBe('/item/1')
+		expect(api.probe()).toBe('/')
+	})
+
+	it('send a request through the root node', async () => {
+		const api = treaty(app).use(probe((node) => node.todos.get()))
+
+		const { data } = await api.probe()
+
+		expect(data).toEqual([{ id: 1, text: 'a' }])
+	})
+
+	it('send a mutation through every plugin of the calling client', async () => {
+		const { plugin, before, after } = createObserver()
+		const api = treaty(app)
+			.use(probe((node) => node.post({ text: 'a' })))
+			.use(plugin)
+
+		const { data } = await api.todos.probe()
+
+		expect(data).toEqual({ text: 'a' })
+		expect(before.map((call) => call.method)).toEqual(['post'])
+		expect(after.length).toBe(1)
+	})
+
+	it("call another plugin's verb with its state", () => {
+		const { plugin, calls } = createSync()
+		const api = treaty(app)
+			.use(plugin)
+			.use(probe((node) => node.live()))
+
+		expect(api.todos.probe()).toBe(handle)
+		expect(calls.length).toBe(1)
+		expect(calls[0].context.path).toBe('/todos')
+	})
+
+	it('encode the path parameter the node carries', async () => {
+		const api = treaty(app).use(probe((node) => node.get()))
+
+		const { data } = await api.item({ id: 'a/b' }).probe()
+
+		expect(data).toBe('a/b')
+	})
+
+	it('keep a path parameter value naming a verb untrusted', async () => {
+		const { plugin, calls } = createSync()
+		const api = treaty(app)
+			.use(plugin)
+			.use(probe((node) => node))
+
+		const node = api.item({ id: 'live' }).probe()
+
+		expect(node['~path']).toBe('/item/live')
+
+		await node()
+
+		expect(calls.length).toBe(0)
+	})
+})
