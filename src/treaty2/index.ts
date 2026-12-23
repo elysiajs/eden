@@ -39,16 +39,12 @@ const isFile = (v: any) => {
 	return v instanceof FileList || v instanceof File
 }
 
-// FormData is 1 level deep
-const hasFile = (obj: Record<string, any>) => {
-	if (!obj) return false
-
-	for (const key in obj) {
-		if (isFile(obj[key])) return true
-
-		if (Array.isArray(obj[key]) && (obj[key] as unknown[]).find(isFile))
-			return true
-	}
+const hasFile = (value: unknown): boolean => {
+	if (!value) return false
+	if (isFile(value)) return true
+	if (Array.isArray(value)) return value.some(hasFile)
+	if (typeof value === 'object' && !(value instanceof Date))
+		return Object.values(value).some(hasFile)
 
 	return false
 }
@@ -417,82 +413,97 @@ const createProxy = (
 							return value
 						}
 
-						// FormData is 1 level deep
-						for (const [key, field] of Object.entries(
-							fetchInit.body
-						)) {
-							if (Array.isArray(field)) {
-								// Check if array contains non-file objects
-								// If so, stringify the entire array (for t.ArrayString())
-								// Otherwise, append each element separately (for t.Files())
-								const hasNonFileObjects = field.some(
+						const appendValue = async (
+							key: string,
+							value: any
+						): Promise<void> => {
+							if (isFile(value)) {
+								if (
+									typeof FileList !== 'undefined' &&
+									value instanceof FileList
+								) {
+									for (let i = 0; i < value.length; i++)
+										formData.append(
+											key,
+											await createNewFile(value[i])
+										)
+								} else if (
+									typeof File !== 'undefined' &&
+									value instanceof File
+								)
+									formData.append(
+										key,
+										await createNewFile(value)
+									)
+								else formData.append(key, value)
+
+								return
+							}
+
+							if (Array.isArray(value)) {
+								if (
+									!hasFile(value) &&
+									value.some(
+										(item) =>
+											typeof item === 'object' &&
+											item !== null &&
+											!isFile(item)
+									)
+								) {
+									// ArrayString case: stringify the whole array
+									formData.append(key, JSON.stringify(value))
+									return
+								}
+
+								const hasNestedContainers = value.some(
 									(item) =>
 										typeof item === 'object' &&
 										item !== null &&
 										!isFile(item)
 								)
 
-								if (hasNonFileObjects) {
-									// ArrayString case: stringify the whole array
-									formData.append(
-										key as any,
-										JSON.stringify(field)
-									)
-								} else {
-									// Files case: append each element separately
-									for (let i = 0; i < field.length; i++) {
-										const value = (field as any)[i]
-										const preparedValue =
-											await prepareValue(value)
-
-										formData.append(
-											key as any,
-											preparedValue
+								if (hasNestedContainers) {
+									for (let i = 0; i < value.length; i++)
+										await appendValue(
+											`${key}[${i}]`,
+											value[i]
 										)
-									}
+								} else {
+									for (const item of value)
+										await appendValue(key, item)
 								}
 
-								continue
+								return
 							}
 
-							if (isServer) {
-								if (Array.isArray(field))
-									for (const f of field) {
-										formData.append(
-											key,
-											await prepareValue(f)
-										)
-									}
-								else
-									formData.append(
-										key,
-										await prepareValue(field)
+							if (
+								typeof value === 'object' &&
+								value !== null &&
+								!(value instanceof Date)
+							) {
+								if (!hasFile(value)) {
+									formData.append(key, JSON.stringify(value))
+									return
+								}
+
+								for (const [nestedKey, nestedValue] of Object.entries(
+									value
+								))
+									await appendValue(
+										`${key}.${nestedKey}`,
+										nestedValue
 									)
 
-								continue
+								return
 							}
 
-							if (field instanceof File) {
-								formData.append(
-									key,
-									await createNewFile(field as any)
-								)
-
-								continue
-							}
-
-							if (field instanceof FileList) {
-								for (let i = 0; i < field.length; i++)
-									formData.append(
-										key as any,
-										await createNewFile((field as any)[i])
-									)
-
-								continue
-							}
-
-							formData.append(key, await prepareValue(field))
+							formData.append(key, await prepareValue(value))
 						}
+
+						for (const [key, field] of Object.entries(
+							fetchInit.body
+						))
+							await appendValue(key, field)
 
 						// We don't do this because we need to let the browser set the content type with the correct boundary
 						// fetchInit.headers['content-type'] = 'multipart/form-data'
