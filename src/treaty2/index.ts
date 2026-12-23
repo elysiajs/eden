@@ -39,12 +39,20 @@ const isFile = (v: any) => {
 	return v instanceof FileList || v instanceof File
 }
 
-const hasFile = (value: unknown, seen = new WeakSet<object>()): boolean => {
+const hasFile = (
+	value: unknown,
+	seen = new WeakSet<object>(),
+	ignoreToJSON = false
+): boolean => {
 	if (!value) return false
 	if (isFile(value)) return true
 	if (typeof value !== 'object' || value instanceof Date) return false
 	// Objects with toJSON are serialized as JSON, so files inside them are not sent
-	if (typeof (value as { toJSON?: unknown }).toJSON === 'function') return false
+	if (
+		!ignoreToJSON &&
+		typeof (value as { toJSON?: unknown }).toJSON === 'function'
+	)
+		return false
 	if (seen.has(value)) return false
 	seen.add(value)
 	return Object.values(value).some((item) => hasFile(item, seen))
@@ -400,7 +408,7 @@ const createProxy = (
 					// ? Duplicate because end-user might add a body in onRequest
 					if (isGetOrHead) delete fetchInit.body
 
-					if (hasFile(body)) {
+					if (hasFile(body, undefined, true)) {
 						const formData = new FormData()
 
 						const shouldStringify = (value: any): boolean => {
@@ -531,7 +539,7 @@ const createProxy = (
 												key,
 												item,
 												ancestors,
-												true
+												nested
 											)
 									}
 								} finally {

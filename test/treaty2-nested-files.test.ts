@@ -305,4 +305,55 @@ describe('Treaty2 nested multipart edge cases', () => {
 		expect(status).toBe(200)
 		expect(data?.title).toBe('[draft]')
 	})
+
+	const rootToJsonApp = new Elysia().post(
+		'/root',
+		({ body }) => body.file.name,
+		{
+			body: t.Object({
+				file: t.File()
+			})
+		}
+	)
+	const rootToJsonClient = treaty(rootToJsonApp)
+
+	it('detects a direct file on a body root with toJSON', async () => {
+		const payload = Object.assign(
+			Object.create({
+				toJSON() {
+					return { file: this.file }
+				}
+			}),
+			{ file }
+		)
+
+		const { data, error, status } =
+			await rootToJsonClient.root.post(payload)
+
+		expect(error).toBeNull()
+		expect(status).toBe(200)
+		expect(data).toBe('pixel.png')
+	})
+
+	const echoApp = new Elysia().post('/echo', ({ body }) => body)
+	const echoClient = treaty(echoApp)
+
+	it('keeps repeated top-level fields outside nested JSON-looking string rejection', async () => {
+		let capturedTags: string[] | undefined
+		const capturedClient = treaty(echoApp, {
+			onRequest: (_path, init) => {
+				if (init.body instanceof FormData)
+					capturedTags = init.body.getAll('tags') as string[]
+			}
+		})
+
+		const { error, status } = await capturedClient.echo.post({
+			file,
+			tags: ['["one"]', 'two']
+		} as any)
+
+		expect(error).toBeNull()
+		expect(status).toBe(200)
+		expect(capturedTags).toEqual(['["one"]', 'two'])
+	})
 })
