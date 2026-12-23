@@ -11,19 +11,23 @@ const app = new Elysia().post(
 	({ body }) => ({
 		name: body.images.create[0].file.name,
 		label: body.images.create[0].label,
-		title: body.images.title
+		title: body.images.title,
+		tags: body.images.tags,
+		notes: body.notes
 	}),
 	{
 		body: t.Object({
 			images: t.Object({
 				title: t.String(),
+				tags: t.Array(t.String()),
 				create: t.Array(
 					t.Object({
 						file: t.File({ type: 'image/png' }),
 						label: t.String()
 					})
 				)
-			})
+			}),
+			notes: t.Array(t.String())
 		})
 	}
 )
@@ -35,8 +39,10 @@ describe('Treaty2 nested file uploads', () => {
 		const { data, error, status } = await client.upload.post({
 			images: {
 				title: 'batch',
+				tags: ['one'],
 				create: [{ file, label: 'first' }]
-			}
+			},
+			notes: []
 		})
 
 		expect(error).toBeNull()
@@ -44,7 +50,30 @@ describe('Treaty2 nested file uploads', () => {
 		expect(data).toEqual({
 			name: 'pixel.png',
 			label: 'first',
-			title: 'batch'
+			title: 'batch',
+			tags: ['one'],
+			notes: []
+		})
+	})
+
+	it('preserves empty and multi-item arrays alongside nested files', async () => {
+		const { data, error, status } = await client.upload.post({
+			images: {
+				title: 'batch',
+				tags: ['one', 'two'],
+				create: [{ file, label: 'first' }]
+			},
+			notes: ['solo']
+		})
+
+		expect(error).toBeNull()
+		expect(status).toBe(200)
+		expect(data).toEqual({
+			name: 'pixel.png',
+			label: 'first',
+			title: 'batch',
+			tags: ['one', 'two'],
+			notes: ['solo']
 		})
 	})
 })

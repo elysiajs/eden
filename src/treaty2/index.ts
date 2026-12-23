@@ -441,16 +441,9 @@ const createProxy = (
 							}
 
 							if (Array.isArray(value)) {
-								if (
-									!hasFile(value) &&
-									value.some(
-										(item) =>
-											typeof item === 'object' &&
-											item !== null &&
-											!isFile(item)
-									)
-								) {
-									// ArrayString case: stringify the whole array
+								if (!hasFile(value)) {
+									// Stringify arrays without files so empty and
+									// single-element arrays survive the form parser
 									formData.append(key, JSON.stringify(value))
 									return
 								}
