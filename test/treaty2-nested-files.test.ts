@@ -192,4 +192,117 @@ describe('Treaty2 nested multipart edge cases', () => {
 			'Nested arrays containing files are not supported in multipart/form-data'
 		)
 	})
+
+	const metadataApp = new Elysia().post(
+		'/metadata',
+		({ body }) => ({
+			name: body.file.name,
+			metadata: body.metadata
+		}),
+		{
+			body: t.Object({
+				file: t.File(),
+				metadata: t.Any()
+			})
+		}
+	)
+	const metadataClient = treaty(metadataApp)
+
+	it('serializes cyclic file-bearing objects with toJSON as JSON', async () => {
+		const metadata: Record<string, any> = { file }
+		metadata.self = metadata
+		metadata.toJSON = () => ({ name: 'cycle' })
+
+		const { data, error, status } = await metadataClient.metadata.post({
+			file,
+			metadata
+		})
+
+		expect(error).toBeNull()
+		expect(status).toBe(200)
+		expect(data).toEqual({
+			name: 'pixel.png',
+			metadata: { name: 'cycle' }
+		})
+	})
+
+	it('rejects circular file-bearing objects without toJSON', async () => {
+		const metadata: Record<string, any> = { file }
+		metadata.self = metadata
+
+		await expect(
+			metadataClient.metadata.post({
+				file,
+				metadata
+			})
+		).rejects.toThrow(
+			'Cannot serialize circular structure in multipart field "metadata.self"'
+		)
+	})
+
+	const sharedApp = new Elysia().post(
+		'/shared',
+		({ body }) => ({
+			left: body.left.file.name,
+			right: body.right.file.name
+		}),
+		{
+			body: t.Object({
+				left: t.Object({ file: t.File() }),
+				right: t.Object({ file: t.File() })
+			})
+		}
+	)
+	const sharedClient = treaty(sharedApp)
+
+	it('serializes repeated acyclic file-bearing references', async () => {
+		const shared = { file }
+		const { data, error, status } = await sharedClient.shared.post({
+			left: shared,
+			right: shared
+		})
+
+		expect(error).toBeNull()
+		expect(status).toBe(200)
+		expect(data).toEqual({ left: 'pixel.png', right: 'pixel.png' })
+	})
+
+	it('rejects nested JSON-looking strings that the form parser would reinterpret', async () => {
+		await expect(
+			client.upload.post({
+				images: {
+					title: 'batch',
+					tags: ['one'],
+					create: [{ file, label: '["one"]' }]
+				},
+				notes: []
+			})
+		).rejects.toThrow('Nested multipart field "images.create[0].label"')
+
+		await expect(
+			client.upload.post({
+				images: {
+					title: '{"draft":true}',
+					tags: ['one'],
+					create: [{ file, label: 'first' }]
+				},
+				notes: []
+			})
+		).rejects.toThrow('Nested multipart field "images.title"')
+	})
+
+	it('sends bracket-looking strings that are not valid JSON as text', async () => {
+		const { data, error, status } = await client.upload.post({
+			images: {
+				title: '[draft]',
+				tags: ['one'],
+				create: [{ file, label: 'first' }]
+			},
+			notes: []
+		})
+
+		expect(error).toBeNull()
+		expect(status).toBe(200)
+		expect(data?.title).toBe('[draft]')
+	})
 })

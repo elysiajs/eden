@@ -43,9 +43,25 @@ const hasFile = (value: unknown, seen = new WeakSet<object>()): boolean => {
 	if (!value) return false
 	if (isFile(value)) return true
 	if (typeof value !== 'object' || value instanceof Date) return false
+	// Objects with toJSON are serialized as JSON, so files inside them are not sent
+	if (typeof (value as { toJSON?: unknown }).toJSON === 'function') return false
 	if (seen.has(value)) return false
 	seen.add(value)
 	return Object.values(value).some((item) => hasFile(item, seen))
+}
+
+const isJsonLookingString = (value: string): boolean => {
+	if (value.length < 2) return false
+	const start = value.charCodeAt(0)
+	const end = value.charCodeAt(value.length - 1)
+	if (!((start === 91 && end === 93) || (start === 123 && end === 125)))
+		return false
+	try {
+		JSON.parse(value)
+		return true
+	} catch {
+		return false
+	}
 }
 
 const createNewFile = (v: File) =>
@@ -413,7 +429,9 @@ const createProxy = (
 
 						const appendValue = async (
 							key: string,
-							value: any
+							value: any,
+							ancestors = new Set<object>(),
+							nested = false
 						): Promise<void> => {
 							if (isFile(value)) {
 								if (
@@ -436,6 +454,23 @@ const createProxy = (
 								else formData.append(key, value)
 
 								return
+							}
+
+							if (
+								typeof value === 'object' &&
+								value !== null &&
+								!(value instanceof Date) &&
+								typeof value.toJSON === 'function'
+							) {
+								formData.append(key, JSON.stringify(value))
+								return
+							}
+
+							const assertNotCircular = (candidate: any) => {
+								if (ancestors.has(candidate))
+									throw new TypeError(
+										`Cannot serialize circular structure in multipart field "${key}"`
+									)
 							}
 
 							if (Array.isArray(value)) {
@@ -479,15 +514,28 @@ const createProxy = (
 										'Nested arrays containing files are not supported in multipart/form-data'
 									)
 
-								if (hasNestedContainers) {
-									for (let i = 0; i < value.length; i++)
-										await appendValue(
-											`${key}[${i}]`,
-											value[i]
-										)
-								} else {
-									for (const item of value)
-										await appendValue(key, item)
+								assertNotCircular(value)
+								ancestors.add(value)
+								try {
+									if (hasNestedContainers) {
+										for (let i = 0; i < value.length; i++)
+											await appendValue(
+												`${key}[${i}]`,
+												value[i],
+												ancestors,
+												true
+											)
+									} else {
+										for (const item of value)
+											await appendValue(
+												key,
+												item,
+												ancestors,
+												true
+											)
+									}
+								} finally {
+									ancestors.delete(value)
 								}
 
 								return
@@ -503,16 +551,33 @@ const createProxy = (
 									return
 								}
 
-								for (const [nestedKey, nestedValue] of Object.entries(
-									value
-								))
-									await appendValue(
-										`${key}.${nestedKey}`,
-										nestedValue
-									)
+								assertNotCircular(value)
+								ancestors.add(value)
+								try {
+									for (const [nestedKey, nestedValue] of Object.entries(
+										value
+									))
+										await appendValue(
+											`${key}.${nestedKey}`,
+											nestedValue,
+											ancestors,
+											true
+										)
+								} finally {
+									ancestors.delete(value)
+								}
 
 								return
 							}
+
+							if (
+								nested &&
+								typeof value === 'string' &&
+								isJsonLookingString(value)
+							)
+								throw new TypeError(
+									`Nested multipart field "${key}" cannot send JSON-looking string ${JSON.stringify(value)} because Elysia's form parser would parse it as JSON`
+								)
 
 							formData.append(key, await prepareValue(value))
 						}
