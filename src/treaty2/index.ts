@@ -39,14 +39,13 @@ const isFile = (v: any) => {
 	return v instanceof FileList || v instanceof File
 }
 
-const hasFile = (value: unknown): boolean => {
+const hasFile = (value: unknown, seen = new WeakSet<object>()): boolean => {
 	if (!value) return false
 	if (isFile(value)) return true
-	if (Array.isArray(value)) return value.some(hasFile)
-	if (typeof value === 'object' && !(value instanceof Date))
-		return Object.values(value).some(hasFile)
-
-	return false
+	if (typeof value !== 'object' || value instanceof Date) return false
+	if (seen.has(value)) return false
+	seen.add(value)
+	return Object.values(value).some((item) => hasFile(item, seen))
 }
 
 const createNewFile = (v: File) =>
@@ -391,14 +390,10 @@ const createProxy = (
 						const shouldStringify = (value: any): boolean => {
 							if (typeof value === 'string') return false
 							if (isFile(value)) return false
+							if (value instanceof Date) return false
 
 							// Objects and Arrays should be stringified
-							if (typeof value === 'object') {
-								if (value !== null) return true
-								if (value instanceof Date) return false
-							}
-
-							return false
+							return typeof value === 'object' && value !== null
 						}
 
 						const prepareValue = async (
@@ -406,6 +401,9 @@ const createProxy = (
 						): Promise<any> => {
 							if (value instanceof File)
 								return await createNewFile(value)
+
+							if (value instanceof Date)
+								return value.toISOString()
 
 							if (shouldStringify(value))
 								return JSON.stringify(value)
@@ -441,12 +439,8 @@ const createProxy = (
 							}
 
 							if (Array.isArray(value)) {
-								if (!hasFile(value)) {
-									// Stringify arrays without files so empty and
-									// single-element arrays survive the form parser
-									formData.append(key, JSON.stringify(value))
-									return
-								}
+								const isNested =
+									key.includes('.') || key.includes('[')
 
 								const hasNestedContainers = value.some(
 									(item) =>
@@ -454,6 +448,36 @@ const createProxy = (
 										item !== null &&
 										!isFile(item)
 								)
+
+								if (!hasFile(value)) {
+									// Flat repeated primitive fields keep the old
+									// multipart shape (e.g. tags=one&tags=two).
+									// Nested, empty/singleton, and container
+									// arrays are JSON-encoded so the form parser
+									// can reconstruct them.
+									if (
+										isNested ||
+										value.length <= 1 ||
+										hasNestedContainers
+									) {
+										formData.append(
+											key,
+											JSON.stringify(value)
+										)
+										return
+									}
+								}
+
+								const lastSegment = key.slice(
+									key.lastIndexOf('.') + 1
+								)
+								if (
+									lastSegment.includes('[') &&
+									hasFile(value)
+								)
+									throw new TypeError(
+										'Nested arrays containing files are not supported in multipart/form-data'
+									)
 
 								if (hasNestedContainers) {
 									for (let i = 0; i < value.length; i++)

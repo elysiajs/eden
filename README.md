@@ -46,3 +46,18 @@ const { data: nendoroid } = app.mirror.post({
 ```
 
 See [documentation](https://elysiajs.com/eden/overview) for more details.
+
+## Multipart form data
+
+When a request body contains a `File`, `Blob`, or `FileList`, Eden sends the request as
+`multipart/form-data` and encodes nested objects and arrays using dotted/bracketed field
+paths compatible with Elysia's form parser.
+
+- `Date` values are sent as unquoted ISO strings and can be validated with `t.Date()`.
+- Multipart text fields arrive at the server as strings. For nested numbers or booleans
+  next to a file, use `t.Numeric()` and `t.BooleanString()` in the server schema.
+- Flat primitive arrays are sent as repeated fields. Empty, single-element, nested, and
+  container arrays are JSON-encoded so the form parser can reconstruct them.
+- Nested arrays of arrays that contain files (for example `rows: [[{ file }]]`) cannot be
+  represented by Elysia's form parser and are rejected instead of being silently
+  misencoded.

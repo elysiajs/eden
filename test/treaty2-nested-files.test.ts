@@ -77,3 +77,119 @@ describe('Treaty2 nested file uploads', () => {
 		})
 	})
 })
+
+describe('Treaty2 nested multipart edge cases', () => {
+	const detailedApp = new Elysia().post(
+		'/detailed',
+		({ body }) => ({
+			name: body.asset.file.name,
+			count: body.asset.count,
+			active: body.asset.active,
+			at: body.asset.at.toISOString()
+		}),
+		{
+			body: t.Object({
+				asset: t.Object({
+					file: t.File({ type: 'image/png' }),
+					count: t.Numeric(),
+					active: t.BooleanString(),
+					at: t.Date()
+				})
+			})
+		}
+	)
+
+	const detailedClient = treaty(detailedApp)
+
+	it('sends nested dates as ISO text and supports numeric/boolean siblings', async () => {
+		const at = new Date('2024-01-02T03:04:05.000Z')
+		const { data, error, status } = await detailedClient.detailed.post({
+			asset: {
+				file,
+				count: 2,
+				active: true,
+				at
+			}
+		})
+
+		expect(error).toBeNull()
+		expect(status).toBe(200)
+		expect(data).toEqual({
+			name: 'pixel.png',
+			count: 2,
+			active: true,
+			at
+		})
+	})
+
+	const jsonApp = new Elysia().post('/json', ({ body }) => body)
+	const jsonClient = treaty(jsonApp)
+
+	it('falls back to JSON for cyclic objects with toJSON', async () => {
+		const payload: Record<string, unknown> = { name: 'cycle' }
+		payload.self = payload
+		payload.toJSON = () => ({ name: 'cycle' })
+
+		const { data, error, status } = await jsonClient.json.post(
+			payload as never
+		)
+
+		expect(error).toBeNull()
+		expect(status).toBe(200)
+		expect(data).toEqual({ name: 'cycle' })
+	})
+
+	const flatApp = new Elysia().post(
+		'/flat',
+		({ body }) => ({
+			name: body.file.name,
+			tags: body.tags
+		}),
+		{
+			body: t.Object({
+				file: t.File(),
+				tags: t.Array(t.String())
+			})
+		}
+	)
+
+	it('keeps flat primitive arrays as repeated multipart fields', async () => {
+		let capturedTags: string[] | undefined
+		const flatClient = treaty(flatApp, {
+			onRequest: (_path, init) => {
+				if (init.body instanceof FormData)
+					capturedTags = init.body.getAll('tags') as string[]
+			}
+		})
+
+		const { data, error, status } = await flatClient.flat.post({
+			file,
+			tags: ['one', 'two']
+		})
+
+		expect(error).toBeNull()
+		expect(status).toBe(200)
+		expect(capturedTags).toEqual(['one', 'two'])
+		expect(data).toEqual({
+			name: 'pixel.png',
+			tags: ['one', 'two']
+		})
+	})
+
+	const rowsApp = new Elysia().post('/rows', ({ body }) => body, {
+		body: t.Object({
+			rows: t.Array(t.Array(t.Object({ file: t.File() })))
+		})
+	})
+	const rowsClient = treaty(rowsApp)
+
+	it('rejects nested arrays containing files instead of emitting ambiguous paths', async () => {
+		await expect(
+			rowsClient.rows.post({
+				rows: [[{ file }]]
+			})
+		).rejects.toThrow(
+			'Nested arrays containing files are not supported in multipart/form-data'
+		)
+	})
+})
