@@ -75,7 +75,7 @@ const isJsonLookingString = (value: string): boolean => {
 const createNewFile = (v: File) =>
 	isServer
 		? v
-		: new Promise<File>((resolve) => {
+		: new Promise<File>((resolve, reject) => {
 				const reader = new FileReader()
 
 				reader.onload = () => {
@@ -84,6 +84,10 @@ const createNewFile = (v: File) =>
 						type: v.type
 					})
 					resolve(file)
+				}
+
+				reader.onerror = () => {
+					reject(reader.error ?? new Error(`Failed to read file "${v.name}"`))
 				}
 
 				reader.readAsArrayBuffer(v)
@@ -564,13 +568,16 @@ const createProxy = (
 								try {
 									for (const [nestedKey, nestedValue] of Object.entries(
 										value
-									))
+									)) {
+										if (typeof nestedValue === 'function')
+											continue
 										await appendValue(
 											`${key}.${nestedKey}`,
 											nestedValue,
 											ancestors,
 											true
 										)
+									}
 								} finally {
 									ancestors.delete(value)
 								}
@@ -592,8 +599,10 @@ const createProxy = (
 
 						for (const [key, field] of Object.entries(
 							fetchInit.body
-						))
+						)) {
+							if (typeof field === 'function') continue
 							await appendValue(key, field)
+						}
 
 						// We don't do this because we need to let the browser set the content type with the correct boundary
 						// fetchInit.headers['content-type'] = 'multipart/form-data'

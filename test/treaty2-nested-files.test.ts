@@ -356,4 +356,70 @@ describe('Treaty2 nested multipart edge cases', () => {
 		expect(status).toBe(200)
 		expect(capturedTags).toEqual(['["one"]', 'two'])
 	})
+
+	it('skips function-valued fields in multipart bodies', async () => {
+		let capturedKeys: string[] = []
+		const capturedClient = treaty(echoApp, {
+			onRequest: (_path, init) => {
+				if (init.body instanceof FormData)
+					capturedKeys = Array.from(init.body.keys())
+			}
+		})
+
+		const { error, status } = await capturedClient.echo.post({
+			file,
+			asset: {
+				file,
+				label: 'nested',
+				helper() {
+					return 'nested helper'
+				}
+			},
+			label: 'root',
+			toJSON() {
+				return { file: this.file }
+			},
+			helper() {
+				return 'root helper'
+			}
+		} as any)
+
+		expect(error).toBeNull()
+		expect(status).toBe(200)
+		expect(capturedKeys).toEqual(['file', 'asset.file', 'asset.label', 'label'])
+	})
+
+	it('rejects nested uploads when the browser FileReader fails', async () => {
+		const originalFileList = globalThis.FileList
+		const originalFileReader = globalThis.FileReader
+		class FakeFileList {}
+		class FailingFileReader {
+			onload: (() => void) | null = null
+			onerror: (() => void) | null = null
+			error = new Error('File could not be read')
+			readAsArrayBuffer() {
+				queueMicrotask(() => this.onerror?.())
+			}
+		}
+		;(globalThis as any).FileList = FakeFileList
+		;(globalThis as any).FileReader = FailingFileReader
+
+		try {
+			const { treaty: browserTreaty } = await import(
+				'../src/treaty2/index.ts?reader-error'
+			)
+			const browserClient = browserTreaty(echoApp)
+
+			await expect(
+				browserClient.echo.post({
+					images: {
+						create: [{ file }]
+					}
+				})
+			).rejects.toThrow('File could not be read')
+		} finally {
+			;(globalThis as any).FileList = originalFileList
+			;(globalThis as any).FileReader = originalFileReader
+		}
+	})
 })
