@@ -39,24 +39,43 @@ const isFile = (v: any) => {
 	return v instanceof FileList || v instanceof File
 }
 
-// FormData is 1 level deep
-const hasFile = (obj: Record<string, any>) => {
-	if (!obj) return false
+const hasFile = (
+	value: unknown,
+	seen = new WeakSet<object>(),
+	ignoreToJSON = false
+): boolean => {
+	if (!value) return false
+	if (isFile(value)) return true
+	if (typeof value !== 'object' || value instanceof Date) return false
+	// Objects with toJSON are serialized as JSON, so files inside them are not sent
+	if (
+		!ignoreToJSON &&
+		typeof (value as { toJSON?: unknown }).toJSON === 'function'
+	)
+		return false
+	if (seen.has(value)) return false
+	seen.add(value)
+	return Object.values(value).some((item) => hasFile(item, seen))
+}
 
-	for (const key in obj) {
-		if (isFile(obj[key])) return true
-
-		if (Array.isArray(obj[key]) && (obj[key] as unknown[]).find(isFile))
-			return true
+const isJsonLookingString = (value: string): boolean => {
+	if (value.length < 2) return false
+	const start = value.charCodeAt(0)
+	const end = value.charCodeAt(value.length - 1)
+	if (!((start === 91 && end === 93) || (start === 123 && end === 125)))
+		return false
+	try {
+		JSON.parse(value)
+		return true
+	} catch {
+		return false
 	}
-
-	return false
 }
 
 const createNewFile = (v: File) =>
 	isServer
 		? v
-		: new Promise<File>((resolve) => {
+		: new Promise<File>((resolve, reject) => {
 				const reader = new FileReader()
 
 				reader.onload = () => {
@@ -65,6 +84,10 @@ const createNewFile = (v: File) =>
 						type: v.type
 					})
 					resolve(file)
+				}
+
+				reader.onerror = () => {
+					reject(reader.error ?? new Error(`Failed to read file "${v.name}"`))
 				}
 
 				reader.readAsArrayBuffer(v)
@@ -389,20 +412,16 @@ const createProxy = (
 					// ? Duplicate because end-user might add a body in onRequest
 					if (isGetOrHead) delete fetchInit.body
 
-					if (hasFile(body)) {
+					if (hasFile(body, undefined, true)) {
 						const formData = new FormData()
 
 						const shouldStringify = (value: any): boolean => {
 							if (typeof value === 'string') return false
 							if (isFile(value)) return false
+							if (value instanceof Date) return false
 
 							// Objects and Arrays should be stringified
-							if (typeof value === 'object') {
-								if (value !== null) return true
-								if (value instanceof Date) return false
-							}
-
-							return false
+							return typeof value === 'object' && value !== null
 						}
 
 						const prepareValue = async (
@@ -411,87 +430,178 @@ const createProxy = (
 							if (value instanceof File)
 								return await createNewFile(value)
 
+							if (value instanceof Date)
+								return value.toISOString()
+
 							if (shouldStringify(value))
 								return JSON.stringify(value)
 
 							return value
 						}
 
-						// FormData is 1 level deep
-						for (const [key, field] of Object.entries(
-							fetchInit.body
-						)) {
-							if (Array.isArray(field)) {
-								// Check if array contains non-file objects
-								// If so, stringify the entire array (for t.ArrayString())
-								// Otherwise, append each element separately (for t.Files())
-								const hasNonFileObjects = field.some(
+						const appendValue = async (
+							key: string,
+							value: any,
+							ancestors = new Set<object>(),
+							nested = false
+						): Promise<void> => {
+							if (isFile(value)) {
+								if (
+									typeof FileList !== 'undefined' &&
+									value instanceof FileList
+								) {
+									for (let i = 0; i < value.length; i++)
+										formData.append(
+											key,
+											await createNewFile(value[i])
+										)
+								} else if (
+									typeof File !== 'undefined' &&
+									value instanceof File
+								)
+									formData.append(
+										key,
+										await createNewFile(value)
+									)
+								else formData.append(key, value)
+
+								return
+							}
+
+							if (
+								typeof value === 'object' &&
+								value !== null &&
+								!(value instanceof Date) &&
+								typeof value.toJSON === 'function'
+							) {
+								formData.append(key, JSON.stringify(value))
+								return
+							}
+
+							const assertNotCircular = (candidate: any) => {
+								if (ancestors.has(candidate))
+									throw new TypeError(
+										`Cannot serialize circular structure in multipart field "${key}"`
+									)
+							}
+
+							if (Array.isArray(value)) {
+								const isNested =
+									key.includes('.') || key.includes('[')
+
+								const hasNestedContainers = value.some(
 									(item) =>
 										typeof item === 'object' &&
 										item !== null &&
 										!isFile(item)
 								)
 
-								if (hasNonFileObjects) {
-									// ArrayString case: stringify the whole array
-									formData.append(
-										key as any,
-										JSON.stringify(field)
-									)
-								} else {
-									// Files case: append each element separately
-									for (let i = 0; i < field.length; i++) {
-										const value = (field as any)[i]
-										const preparedValue =
-											await prepareValue(value)
-
+								if (!hasFile(value)) {
+									// Flat repeated primitive fields keep the old
+									// multipart shape (e.g. tags=one&tags=two).
+									// Nested, empty/singleton, and container
+									// arrays are JSON-encoded so the form parser
+									// can reconstruct them.
+									if (
+										isNested ||
+										value.length <= 1 ||
+										hasNestedContainers
+									) {
 										formData.append(
-											key as any,
-											preparedValue
+											key,
+											JSON.stringify(value)
 										)
+										return
 									}
 								}
 
-								continue
+								const lastSegment = key.slice(
+									key.lastIndexOf('.') + 1
+								)
+								if (
+									lastSegment.includes('[') &&
+									hasFile(value)
+								)
+									throw new TypeError(
+										'Nested arrays containing files are not supported in multipart/form-data'
+									)
+
+								assertNotCircular(value)
+								ancestors.add(value)
+								try {
+									if (hasNestedContainers) {
+										for (let i = 0; i < value.length; i++)
+											await appendValue(
+												`${key}[${i}]`,
+												value[i],
+												ancestors,
+												true
+											)
+									} else {
+										for (const item of value)
+											await appendValue(
+												key,
+												item,
+												ancestors,
+												nested
+											)
+									}
+								} finally {
+									ancestors.delete(value)
+								}
+
+								return
 							}
 
-							if (isServer) {
-								if (Array.isArray(field))
-									for (const f of field) {
-										formData.append(
-											key,
-											await prepareValue(f)
+							if (
+								typeof value === 'object' &&
+								value !== null &&
+								!(value instanceof Date)
+							) {
+								if (!hasFile(value)) {
+									formData.append(key, JSON.stringify(value))
+									return
+								}
+
+								assertNotCircular(value)
+								ancestors.add(value)
+								try {
+									for (const [nestedKey, nestedValue] of Object.entries(
+										value
+									)) {
+										if (typeof nestedValue === 'function')
+											continue
+										await appendValue(
+											`${key}.${nestedKey}`,
+											nestedValue,
+											ancestors,
+											true
 										)
 									}
-								else
-									formData.append(
-										key,
-										await prepareValue(field)
-									)
+								} finally {
+									ancestors.delete(value)
+								}
 
-								continue
+								return
 							}
 
-							if (field instanceof File) {
-								formData.append(
-									key,
-									await createNewFile(field as any)
+							if (
+								nested &&
+								typeof value === 'string' &&
+								isJsonLookingString(value)
+							)
+								throw new TypeError(
+									`Nested multipart field "${key}" cannot send JSON-looking string ${JSON.stringify(value)} because Elysia's form parser would parse it as JSON`
 								)
 
-								continue
-							}
+							formData.append(key, await prepareValue(value))
+						}
 
-							if (field instanceof FileList) {
-								for (let i = 0; i < field.length; i++)
-									formData.append(
-										key as any,
-										await createNewFile((field as any)[i])
-									)
-
-								continue
-							}
-
-							formData.append(key, await prepareValue(field))
+						for (const [key, field] of Object.entries(
+							fetchInit.body
+						)) {
+							if (typeof field === 'function') continue
+							await appendValue(key, field)
 						}
 
 						// We don't do this because we need to let the browser set the content type with the correct boundary
